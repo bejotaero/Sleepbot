@@ -35,7 +35,6 @@ private const val KEY_NIGHTS = "nights"
 private const val KEY_RUNNING = "running_start"
 private const val KEY_GOAL = "goal_minutes"
 private const val KEY_LATENCY = "latency_minutes"
-private const val KEY_WINDOW = "rolling_days"
 
 data class Night(val id: Long, val start: Long, val wake: Long)
 
@@ -92,8 +91,7 @@ private fun SleepbotApp(context: Context) {
     var runningStart by remember { mutableStateOf(prefs.getLong(KEY_RUNNING, 0L).takeIf { it > 0L }) }
     var goal by remember { mutableIntStateOf(prefs.getInt(KEY_GOAL, 480)) }
     var latency by remember { mutableIntStateOf(prefs.getInt(KEY_LATENCY, 15)) }
-    var windowDays by remember { mutableIntStateOf(prefs.getInt(KEY_WINDOW, 14)) }
-    var chartDays by remember { mutableIntStateOf(if (prefs.getInt(KEY_WINDOW, 14) == 7) 7 else 14) }
+    var chartDays by remember { mutableIntStateOf(14) }
     var page by remember { mutableIntStateOf(0) }
     var editNight by remember { mutableStateOf<Night?>(null) }
     var showNew by remember { mutableStateOf(false) }
@@ -107,10 +105,35 @@ private fun SleepbotApp(context: Context) {
         nights.clear(); nights.addAll(sorted); persist()
     }
     val now = System.currentTimeMillis()
-    val cutoff = now - windowDays.toLong() * 24 * 60 * 60 * 1000
-    val balance = nights.filter {
-        it.wake >= cutoff && (it.wake - it.start) / 60000L >= latency
-    }.sumOf { max(0L, (it.wake - it.start) / 60000L - latency) - goal }
+    fun calendarForOffset(offset: Int) = java.util.Calendar.getInstance().apply {
+        timeInMillis = now
+        set(java.util.Calendar.HOUR_OF_DAY, 0)
+        set(java.util.Calendar.MINUTE, 0)
+        set(java.util.Calendar.SECOND, 0)
+        set(java.util.Calendar.MILLISECOND, 0)
+        add(java.util.Calendar.DAY_OF_YEAR, -offset)
+    }
+    fun belongsToDate(night: Night, dayCal: java.util.Calendar): Boolean {
+        val wakeCal = java.util.Calendar.getInstance().apply { timeInMillis = night.wake }
+        return wakeCal.get(java.util.Calendar.YEAR) == dayCal.get(java.util.Calendar.YEAR) &&
+            wakeCal.get(java.util.Calendar.DAY_OF_YEAR) == dayCal.get(java.util.Calendar.DAY_OF_YEAR)
+    }
+    fun validNightForDate(dayCal: java.util.Calendar): Night? = nights.firstOrNull {
+        belongsToDate(it, dayCal) && (it.wake - it.start) / 60000L >= latency
+    }
+    fun sleepMinutesForDate(dayCal: java.util.Calendar): Long = validNightForDate(dayCal)?.let {
+        max(0L, (it.wake - it.start) / 60000L - latency)
+    } ?: 0L
+    fun balanceFor(days: Int): Long = (0 until days).sumOf { offset ->
+        val dayCal = calendarForOffset(offset)
+        val hasAnyEntry = nights.any { belongsToDate(it, dayCal) }
+        val validNight = validNightForDate(dayCal)
+        when {
+            validNight != null -> max(0L, (validNight.wake - validNight.start) / 60000L - latency) - goal
+            hasAnyEntry -> 0L // Sehr kurze Testaufzeichnungen werden beim Saldo ignoriert.
+            else -> -goal.toLong() // Tage ohne Eintrag zählen als null Minuten Schlaf.
+        }
+    }
 
     MaterialTheme(colorScheme = lightColorScheme(
         primary = Color(0xFF315B72), secondary = Color(0xFF648A8A),
@@ -149,9 +172,18 @@ private fun SleepbotApp(context: Context) {
                         }
                         Spacer(Modifier.height(10.dp))
                         CardBlock {
-                            Text("Schlafsaldo · letzte $windowDays Tage", fontWeight = FontWeight.SemiBold)
-                            Text(signedDuration(balance), fontSize = 25.sp, fontWeight = FontWeight.Bold,
-                                color = if (balance < 0) Color(0xFFB34F45) else Color(0xFF32745D))
+                            val balance7 = balanceFor(7)
+                            Text("Schlafsaldo · letzte 7 Tage", fontWeight = FontWeight.SemiBold)
+                            Text(signedDuration(balance7), fontSize = 25.sp, fontWeight = FontWeight.Bold,
+                                color = if (balance7 < 0) Color(0xFFB34F45) else Color(0xFF32745D))
+                            Text("Positives Guthaben gleicht Schlafdefizite aus.", color = Color.Gray, fontSize = 12.sp)
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        CardBlock {
+                            val balance14 = balanceFor(14)
+                            Text("Schlafsaldo · letzte 14 Tage", fontWeight = FontWeight.SemiBold)
+                            Text(signedDuration(balance14), fontSize = 25.sp, fontWeight = FontWeight.Bold,
+                                color = if (balance14 < 0) Color(0xFFB34F45) else Color(0xFF32745D))
                             Text("Positives Guthaben gleicht Schlafdefizite aus.", color = Color.Gray, fontSize = 12.sp)
                         }
                         Spacer(Modifier.height(10.dp))
@@ -181,24 +213,9 @@ private fun SleepbotApp(context: Context) {
                         }
                     }
                     1 -> {
-                        val averageMinutes = (0 until windowDays).sumOf { offset ->
-                            val dayCal = java.util.Calendar.getInstance().apply {
-                                timeInMillis = now
-                                set(java.util.Calendar.HOUR_OF_DAY, 0)
-                                set(java.util.Calendar.MINUTE, 0)
-                                set(java.util.Calendar.SECOND, 0)
-                                set(java.util.Calendar.MILLISECOND, 0)
-                                add(java.util.Calendar.DAY_OF_YEAR, -offset)
-                            }
-                            val year = dayCal.get(java.util.Calendar.YEAR)
-                            val day = dayCal.get(java.util.Calendar.DAY_OF_YEAR)
-                            val night = nights.firstOrNull {
-                                val wakeCal = java.util.Calendar.getInstance().apply { timeInMillis = it.wake }
-                                wakeCal.get(java.util.Calendar.YEAR) == year &&
-                                    wakeCal.get(java.util.Calendar.DAY_OF_YEAR) == day
-                            }
-                            night?.let { max(0L, (it.wake - it.start) / 60000L - latency) } ?: 0L
-                        } / windowDays
+                        val averageMinutes = (0 until chartDays).sumOf { offset ->
+                            sleepMinutesForDate(calendarForOffset(offset))
+                        } / chartDays
                         LazyColumn(
                             modifier = Modifier.fillMaxSize(),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -216,7 +233,7 @@ private fun SleepbotApp(context: Context) {
                                     Spacer(Modifier.height(8.dp))
                                     Text("Schlafdauer je Nacht · Ziel ${durationText(goal.toLong())}", color = Color.Gray, fontSize = 12.sp)
                                     SleepChart(nights, goal, latency, chartDays)
-                                    Text("Saldo im Zeitraum: ${signedDuration(balance)}", fontWeight = FontWeight.SemiBold)
+                                    Text("Saldo im Zeitraum: ${signedDuration(balanceFor(chartDays))}", fontWeight = FontWeight.SemiBold)
                                     Spacer(Modifier.height(5.dp))
                                     Text("Ø Schlaf pro Tag im Zeitraum: ${durationText(averageMinutes)}", fontWeight = FontWeight.SemiBold)
                                 }
@@ -242,24 +259,19 @@ private fun SleepbotApp(context: Context) {
                             Text("Einstellungen", fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
                             var goalText by remember(goal) { mutableStateOf((goal / 60).toString()) }
                             var latencyText by remember(latency) { mutableStateOf(latency.toString()) }
-                            var daysText by remember(windowDays) { mutableStateOf(windowDays.toString()) }
                             Text("Schlafziel (Stunden)", fontWeight = FontWeight.Medium)
                             OutlinedTextField(goalText, { goalText = it }, modifier = Modifier.fillMaxWidth(),
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true)
                             Text("Zeit bis zum Einschlafen (Minuten)", fontWeight = FontWeight.Medium)
                             OutlinedTextField(latencyText, { latencyText = it }, modifier = Modifier.fillMaxWidth(),
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true)
-                            Text("Zeitraum für Schlafsaldo (1–30 Tage)", fontWeight = FontWeight.Medium)
-                            OutlinedTextField(daysText, { daysText = it }, modifier = Modifier.fillMaxWidth(),
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true)
                             Spacer(Modifier.height(8.dp))
                             Button(onClick = {
                                 val g = goalText.toIntOrNull()?.coerceIn(1, 16)
                                 val l = latencyText.toIntOrNull()?.coerceIn(0, 180)
-                                val d = daysText.toIntOrNull()?.coerceIn(1, 30)
-                                if (g != null && l != null && d != null) {
-                                    goal = g * 60; latency = l; windowDays = d
-                                    prefs.edit().putInt(KEY_GOAL, goal).putInt(KEY_LATENCY, latency).putInt(KEY_WINDOW, windowDays).apply()
+                                if (g != null && l != null) {
+                                    goal = g * 60; latency = l
+                                    prefs.edit().putInt(KEY_GOAL, goal).putInt(KEY_LATENCY, latency).apply()
                                 }
                             }, modifier = Modifier.fillMaxWidth()) { Text("Einstellungen speichern") }
                             Spacer(Modifier.height(8.dp))
@@ -331,10 +343,11 @@ private fun SleepChart(nights: List<Night>, goal: Int, latency: Int, days: Int) 
         val day = dayCal.get(java.util.Calendar.DAY_OF_YEAR)
         val night = nights.firstOrNull {
             val wakeCal = java.util.Calendar.getInstance().apply { timeInMillis = it.wake }
-            wakeCal.get(java.util.Calendar.YEAR) == year && wakeCal.get(java.util.Calendar.DAY_OF_YEAR) == day
+            wakeCal.get(java.util.Calendar.YEAR) == year && wakeCal.get(java.util.Calendar.DAY_OF_YEAR) == day &&
+                (it.wake - it.start) / 60000L >= latency
         }
         val minutes = night?.let { max(0L, (it.wake - it.start) / 60000L - latency) } ?: 0L
-        val label = String.format(Locale.ROOT, "%02d/%02d",
+        val label = String.format(Locale.ROOT, "%02d.%02d.",
             dayCal.get(java.util.Calendar.DAY_OF_MONTH), dayCal.get(java.util.Calendar.MONTH) + 1)
         label to minutes.toFloat()
     }
