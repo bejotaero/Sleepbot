@@ -50,10 +50,13 @@ private fun loadNights(context: Context): List<Night> {
     val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_NIGHTS, "[]") ?: "[]"
     return try {
         val a = JSONArray(raw)
-        (0 until a.length()).mapNotNull { i ->
+        val cutoff = System.currentTimeMillis() - 30L * 24 * 60 * 60 * 1000
+        val recent = (0 until a.length()).mapNotNull { i ->
             val o = a.optJSONObject(i) ?: return@mapNotNull null
             Night(o.optLong("id"), o.optLong("start"), o.optLong("wake"))
-        }.sortedByDescending { it.wake }
+        }.filter { it.wake >= cutoff }
+        if (recent.size != a.length()) saveNights(context, recent)
+        recent.sortedByDescending { it.wake }
     } catch (_: Exception) { emptyList() }
 }
 
@@ -90,6 +93,7 @@ private fun SleepbotApp(context: Context) {
     var goal by remember { mutableIntStateOf(prefs.getInt(KEY_GOAL, 480)) }
     var latency by remember { mutableIntStateOf(prefs.getInt(KEY_LATENCY, 15)) }
     var windowDays by remember { mutableIntStateOf(prefs.getInt(KEY_WINDOW, 14)) }
+    var chartDays by remember { mutableIntStateOf(if (prefs.getInt(KEY_WINDOW, 14) == 7) 7 else 14) }
     var page by remember { mutableIntStateOf(0) }
     var editNight by remember { mutableStateOf<Night?>(null) }
     var showNew by remember { mutableStateOf(false) }
@@ -98,12 +102,15 @@ private fun SleepbotApp(context: Context) {
     fun addOrReplace(n: Night) {
         val idx = nights.indexOfFirst { it.id == n.id }
         if (idx >= 0) nights[idx] = n else nights.add(n)
-        val sorted = nights.sortedByDescending { it.wake }
+        val cutoff30 = System.currentTimeMillis() - 30L * 24 * 60 * 60 * 1000
+        val sorted = nights.filter { it.wake >= cutoff30 }.sortedByDescending { it.wake }
         nights.clear(); nights.addAll(sorted); persist()
     }
     val now = System.currentTimeMillis()
     val cutoff = now - windowDays.toLong() * 24 * 60 * 60 * 1000
-    val balance = nights.filter { it.wake >= cutoff }.sumOf { (it.wake - it.start) / 60000L - latency - goal }
+    val balance = nights.filter {
+        it.wake >= cutoff && (it.wake - it.start) / 60000L >= latency
+    }.sumOf { max(0L, (it.wake - it.start) / 60000L - latency) - goal }
 
     MaterialTheme(colorScheme = lightColorScheme(
         primary = Color(0xFF315B72), secondary = Color(0xFF648A8A),
@@ -136,6 +143,18 @@ private fun SleepbotApp(context: Context) {
             Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp, vertical = 12.dp)) {
                 when (page) {
                     0 -> {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            MetricCard("Schlafziel", durationText(goal.toLong()), Modifier.weight(1f))
+                            MetricCard("Letzte Nacht", if (nights.isEmpty()) "–" else durationText(max(0L, (nights[0].wake - nights[0].start) / 60000L - latency)), Modifier.weight(1f))
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        CardBlock {
+                            Text("Schlafsaldo · letzte $windowDays Tage", fontWeight = FontWeight.SemiBold)
+                            Text(signedDuration(balance), fontSize = 25.sp, fontWeight = FontWeight.Bold,
+                                color = if (balance < 0) Color(0xFFB34F45) else Color(0xFF32745D))
+                            Text("Positives Guthaben gleicht Schlafdefizite aus.", color = Color.Gray, fontSize = 12.sp)
+                        }
+                        Spacer(Modifier.height(10.dp))
                         CardBlock {
                             Text("Schlafaufzeichnung", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                             Spacer(Modifier.height(8.dp))
@@ -159,18 +178,6 @@ private fun SleepbotApp(context: Context) {
                                 modifier = Modifier.fillMaxWidth().height(52.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = if (runningStart == null) Color(0xFF315B72) else Color(0xFF9A5148))
                             ) { Text(if (runningStart == null) "Schlaf starten" else "Schlaf stoppen", fontSize = 16.sp) }
-                        }
-                        Spacer(Modifier.height(12.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            MetricCard("Schlafziel", durationText(goal.toLong()), Modifier.weight(1f))
-                            MetricCard("Letzte Nacht", if (nights.isEmpty()) "–" else durationText((nights[0].wake - nights[0].start) / 60000L - latency), Modifier.weight(1f))
-                        }
-                        Spacer(Modifier.height(10.dp))
-                        CardBlock {
-                            Text("Schlafsaldo · letzte $windowDays Tage", fontWeight = FontWeight.SemiBold)
-                            Text(signedDuration(balance), fontSize = 25.sp, fontWeight = FontWeight.Bold,
-                                color = if (balance < 0) Color(0xFFB34F45) else Color(0xFF32745D))
-                            Text("Positives Guthaben gleicht Schlafdefizite aus.", color = Color.Gray, fontSize = 12.sp)
                         }
                     }
                     1 -> {
@@ -200,15 +207,15 @@ private fun SleepbotApp(context: Context) {
                                 CardBlock {
                                     Text("Schlafstatistik", fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        listOf(7, 14, 30).forEach { d ->
-                                            FilterChip(selected = windowDays == d, onClick = {
-                                                windowDays = d; prefs.edit().putInt(KEY_WINDOW, d).apply()
+                                        listOf(7, 14).forEach { d ->
+                                            FilterChip(selected = chartDays == d, onClick = {
+                                                chartDays = d
                                             }, label = { Text("$d Tage") })
                                         }
                                     }
                                     Spacer(Modifier.height(8.dp))
                                     Text("Schlafdauer je Nacht · Ziel ${durationText(goal.toLong())}", color = Color.Gray, fontSize = 12.sp)
-                                    SleepChart(nights, goal, latency, windowDays)
+                                    SleepChart(nights, goal, latency, chartDays)
                                     Text("Saldo im Zeitraum: ${signedDuration(balance)}", fontWeight = FontWeight.SemiBold)
                                     Spacer(Modifier.height(5.dp))
                                     Text("Ø Schlaf pro Tag im Zeitraum: ${durationText(averageMinutes)}", fontWeight = FontWeight.SemiBold)
@@ -327,7 +334,8 @@ private fun SleepChart(nights: List<Night>, goal: Int, latency: Int, days: Int) 
             wakeCal.get(java.util.Calendar.YEAR) == year && wakeCal.get(java.util.Calendar.DAY_OF_YEAR) == day
         }
         val minutes = night?.let { max(0L, (it.wake - it.start) / 60000L - latency) } ?: 0L
-        val label = "${dayCal.get(java.util.Calendar.DAY_OF_MONTH).toString().padStart(2, '0')}/${(dayCal.get(java.util.Calendar.MONTH) + 1).toString().padStart(2, '0')}"
+        val label = String.format(Locale.ROOT, "%02d/%02d",
+            dayCal.get(java.util.Calendar.DAY_OF_MONTH), dayCal.get(java.util.Calendar.MONTH) + 1)
         label to minutes.toFloat()
     }
 
@@ -373,7 +381,7 @@ private fun SleepChart(nights: List<Night>, goal: Int, latency: Int, days: Int) 
         }
         Row(Modifier.fillMaxWidth().padding(start = 36.dp, top = 5.dp), horizontalArrangement = Arrangement.SpaceBetween) {
             data.forEach { item ->
-                Text(item.first, fontSize = if (days >= 30) 7.sp else if (days >= 14) 8.sp else 9.sp, color = Color.Gray, maxLines = 1)
+                Text(item.first, fontSize = if (days >= 14) 8.sp else 9.sp, color = Color.Gray, maxLines = 1)
             }
         }
         Spacer(Modifier.height(5.dp))
