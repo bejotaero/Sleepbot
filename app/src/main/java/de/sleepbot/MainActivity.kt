@@ -123,10 +123,10 @@ private fun SleepbotApp(context: Context) {
             },
             bottomBar = {
                 NavigationBar(containerColor = Color.White) {
-                    listOf("Übersicht", "Schlafen", "Statistik", "Einstellungen").forEachIndexed { i, label ->
+                    listOf("Übersicht", "Statistik", "Einstellungen").forEachIndexed { i, label ->
                         NavigationBarItem(
                             selected = page == i, onClick = { page = i },
-                            icon = { Text(listOf("⌂", "◷", "▥", "⚙")[i], fontSize = 19.sp) },
+                            icon = { Text(listOf("⌂", "▥", "⚙")[i], fontSize = 19.sp) },
                             label = { Text(label, fontSize = 11.sp) }
                         )
                     }
@@ -137,10 +137,9 @@ private fun SleepbotApp(context: Context) {
                 when (page) {
                     0 -> {
                         CardBlock {
-                            Text(if (runningStart == null) "Bereit für die Nacht?" else "Schlafaufzeichnung läuft",
-                                fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                            Text("Schlafaufzeichnung", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                             Spacer(Modifier.height(8.dp))
-                            Text(if (runningStart == null) "Starte die Aufzeichnung direkt vor dem Schlafengehen."
+                            Text(if (runningStart == null) "Vor dem Schlafengehen starten und morgens beim Aufstehen stoppen."
                                 else "Gestartet: ${stamp(runningStart!!)}", color = Color.Gray)
                             Spacer(Modifier.height(14.dp))
                             Button(
@@ -159,7 +158,7 @@ private fun SleepbotApp(context: Context) {
                                 },
                                 modifier = Modifier.fillMaxWidth().height(52.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = if (runningStart == null) Color(0xFF315B72) else Color(0xFF9A5148))
-                            ) { Text(if (runningStart == null) "Schlaf starten" else "Aufwachen – stoppen", fontSize = 16.sp) }
+                            ) { Text(if (runningStart == null) "Schlaf starten" else "Schlaf stoppen", fontSize = 16.sp) }
                         }
                         Spacer(Modifier.height(12.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -173,45 +172,8 @@ private fun SleepbotApp(context: Context) {
                                 color = if (balance < 0) Color(0xFFB34F45) else Color(0xFF32745D))
                             Text("Positives Guthaben gleicht Schlafdefizite aus.", color = Color.Gray, fontSize = 12.sp)
                         }
-                        Spacer(Modifier.height(12.dp))
-                        Text("Letzte Nächte", fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
-                        Spacer(Modifier.height(6.dp))
-                        if (nights.isEmpty()) Text("Noch keine Nächte gespeichert.", color = Color.Gray)
-                        else nights.take(3).forEach { NightRow(it, latency, goal, { editNight = it }) }
                     }
                     1 -> {
-                        CardBlock {
-                            Text("Schlafaufzeichnung", fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
-                            Text("Einmal vor dem Schlafengehen starten und morgens beim Aufstehen stoppen.", color = Color.Gray)
-                            Spacer(Modifier.height(12.dp))
-                            Button(onClick = {
-                                if (runningStart == null) {
-                                    val t = System.currentTimeMillis(); runningStart = t
-                                    prefs.edit().putLong(KEY_RUNNING, t).apply()
-                                } else {
-                                    val start = runningStart!!; val wake = System.currentTimeMillis()
-                                    if (wake > start) addOrReplace(Night(wake, start, wake))
-                                    runningStart = null; prefs.edit().remove(KEY_RUNNING).apply()
-                                }
-                            }, modifier = Modifier.fillMaxWidth().height(56.dp)) {
-                                Text(if (runningStart == null) "Schlaf starten" else "Aufzeichnung beenden", fontSize = 16.sp)
-                            }
-                            if (runningStart != null) {
-                                Spacer(Modifier.height(8.dp))
-                                Text("Beginn: ${stamp(runningStart!!)}", color = Color.Gray)
-                            }
-                        }
-                        Spacer(Modifier.height(12.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("Gespeicherte Nächte", fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
-                            Spacer(Modifier.weight(1f))
-                            TextButton(onClick = { showNew = true }) { Text("＋ Eintrag") }
-                        }
-                        LazyColumn(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                            items(nights, key = { it.id }) { n -> NightRow(n, latency, goal, { editNight = n }) }
-                        }
-                    }
-                    2 -> {
                         val averageMinutes = (0 until windowDays).sumOf { offset ->
                             val dayCal = java.util.Calendar.getInstance().apply {
                                 timeInMillis = now
@@ -230,26 +192,42 @@ private fun SleepbotApp(context: Context) {
                             }
                             night?.let { max(0L, (it.wake - it.start) / 60000L - latency) } ?: 0L
                         } / windowDays
-                        CardBlock {
-                            Text("Schlafstatistik", fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                listOf(7, 14, 30).forEach { d ->
-                                    FilterChip(selected = windowDays == d, onClick = {
-                                        windowDays = d; prefs.edit().putInt(KEY_WINDOW, d).apply()
-                                    }, label = { Text("$d Tage") })
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            item {
+                                CardBlock {
+                                    Text("Schlafstatistik", fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        listOf(7, 14, 30).forEach { d ->
+                                            FilterChip(selected = windowDays == d, onClick = {
+                                                windowDays = d; prefs.edit().putInt(KEY_WINDOW, d).apply()
+                                            }, label = { Text("$d Tage") })
+                                        }
+                                    }
+                                    Spacer(Modifier.height(8.dp))
+                                    Text("Schlafdauer je Nacht · Ziel ${durationText(goal.toLong())}", color = Color.Gray, fontSize = 12.sp)
+                                    SleepChart(nights, goal, latency, windowDays)
+                                    Text("Saldo im Zeitraum: ${signedDuration(balance)}", fontWeight = FontWeight.SemiBold)
+                                    Spacer(Modifier.height(5.dp))
+                                    Text("Ø Schlaf pro Tag im Zeitraum: ${durationText(averageMinutes)}", fontWeight = FontWeight.SemiBold)
                                 }
                             }
-                            Spacer(Modifier.height(8.dp))
-                            Text("Schlafdauer je Nacht · Ziel ${durationText(goal.toLong())}", color = Color.Gray, fontSize = 12.sp)
-                            SleepChart(nights, goal, latency, windowDays)
-                            Text("Saldo im Zeitraum: ${signedDuration(balance)}", fontWeight = FontWeight.SemiBold)
-                            Spacer(Modifier.height(5.dp))
-                            Text("Ø Schlaf pro Tag im Zeitraum: ${durationText(averageMinutes)}", fontWeight = FontWeight.SemiBold)
-                        }
-                        Spacer(Modifier.height(12.dp))
-                        Text("Einzelne Nächte", fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
-                        LazyColumn(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                            items(nights, key = { it.id }) { n -> NightRow(n, latency, goal, { editNight = n }) }
+                            item {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Gespeicherte Nächte", fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
+                                    Spacer(Modifier.weight(1f))
+                                    TextButton(onClick = { showNew = true }) { Text("＋ Eintrag") }
+                                }
+                            }
+                            if (nights.isEmpty()) {
+                                item { Text("Noch keine Nächte gespeichert.", color = Color.Gray) }
+                            } else {
+                                items(nights, key = { it.id }) { n ->
+                                    NightRow(n, latency, goal, { editNight = n })
+                                }
+                            }
                         }
                     }
                     else -> {
@@ -264,7 +242,7 @@ private fun SleepbotApp(context: Context) {
                             Text("Zeit bis zum Einschlafen (Minuten)", fontWeight = FontWeight.Medium)
                             OutlinedTextField(latencyText, { latencyText = it }, modifier = Modifier.fillMaxWidth(),
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true)
-                            Text("Standard-Zeitraum für Schlafsaldo (1–30 Tage)", fontWeight = FontWeight.Medium)
+                            Text("Zeitraum für Schlafsaldo (1–30 Tage)", fontWeight = FontWeight.Medium)
                             OutlinedTextField(daysText, { daysText = it }, modifier = Modifier.fillMaxWidth(),
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true)
                             Spacer(Modifier.height(8.dp))
@@ -349,7 +327,7 @@ private fun SleepChart(nights: List<Night>, goal: Int, latency: Int, days: Int) 
             wakeCal.get(java.util.Calendar.YEAR) == year && wakeCal.get(java.util.Calendar.DAY_OF_YEAR) == day
         }
         val minutes = night?.let { max(0L, (it.wake - it.start) / 60000L - latency) } ?: 0L
-        val label = SimpleDateFormat("dd/MM", Locale.GERMANY).format(dayCal.time)
+        val label = "${dayCal.get(java.util.Calendar.DAY_OF_MONTH).toString().padStart(2, '0')}/${(dayCal.get(java.util.Calendar.MONTH) + 1).toString().padStart(2, '0')}"
         label to minutes.toFloat()
     }
 
@@ -376,7 +354,7 @@ private fun SleepChart(nights: List<Night>, goal: Int, latency: Int, days: Int) 
                     drawLine(Color(0xFFE1E6E9), Offset(left, y), Offset(right, y), strokeWidth = 1f)
                 }
                 val goalY = yFor(goal.toFloat())
-                drawLine(Color(0xFFB65B50), Offset(left, goalY), Offset(right, goalY), strokeWidth = 2.5f)
+                drawLine(Color(0xFFFF0000), Offset(left, goalY), Offset(right, goalY), strokeWidth = 5f)
 
                 val points = data.mapIndexed { index, item ->
                     val x = if (data.size <= 1) (left + right) / 2f
@@ -399,7 +377,7 @@ private fun SleepChart(nights: List<Night>, goal: Int, latency: Int, days: Int) 
             }
         }
         Spacer(Modifier.height(5.dp))
-        Text("Schlafdauer in Stunden · rote Linie = Schlafziel · Tage ohne Eintrag = 0",
+        Text("Rote Linie = Schlafziel\nTag ohne Eintrag = 0",
             color = Color.Gray, fontSize = 10.sp)
     }
 }
