@@ -18,6 +18,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -28,7 +29,6 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.max
-import kotlin.math.min
 
 private const val PREFS = "sleepbot_local"
 private const val KEY_NIGHTS = "nights"
@@ -102,7 +102,6 @@ private fun SleepbotApp(context: Context) {
         nights.clear(); nights.addAll(sorted); persist()
     }
     val now = System.currentTimeMillis()
-    val todayBalance = nights.firstOrNull()?.let { (it.wake - it.start) / 60000L - latency - goal } ?: 0L
     val cutoff = now - windowDays.toLong() * 24 * 60 * 60 * 1000
     val balance = nights.filter { it.wake >= cutoff }.sumOf { (it.wake - it.start) / 60000L - latency - goal }
 
@@ -113,8 +112,12 @@ private fun SleepbotApp(context: Context) {
         Scaffold(
             containerColor = Color(0xFFF5F7F8),
             topBar = {
-                Column(Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 20.dp, vertical = 16.dp)) {
-                    Text("Sleepbot", fontSize = 25.sp, fontWeight = FontWeight.Bold, color = Color(0xFF24495C))
+                Column(
+                    Modifier.fillMaxWidth().background(Color.White)
+                        .windowInsetsPadding(WindowInsets.statusBars)
+                        .padding(start = 20.dp, end = 20.dp, top = 26.dp, bottom = 16.dp)
+                ) {
+                    Text("Sleepbot by BJ", fontSize = 25.sp, fontWeight = FontWeight.Bold, color = Color(0xFF24495C))
                     Text("Schlaf im Blick behalten", color = Color.Gray, fontSize = 13.sp)
                 }
             },
@@ -209,6 +212,24 @@ private fun SleepbotApp(context: Context) {
                         }
                     }
                     2 -> {
+                        val averageMinutes = (0 until windowDays).sumOf { offset ->
+                            val dayCal = java.util.Calendar.getInstance().apply {
+                                timeInMillis = now
+                                set(java.util.Calendar.HOUR_OF_DAY, 0)
+                                set(java.util.Calendar.MINUTE, 0)
+                                set(java.util.Calendar.SECOND, 0)
+                                set(java.util.Calendar.MILLISECOND, 0)
+                                add(java.util.Calendar.DAY_OF_YEAR, -offset)
+                            }
+                            val year = dayCal.get(java.util.Calendar.YEAR)
+                            val day = dayCal.get(java.util.Calendar.DAY_OF_YEAR)
+                            val night = nights.firstOrNull {
+                                val wakeCal = java.util.Calendar.getInstance().apply { timeInMillis = it.wake }
+                                wakeCal.get(java.util.Calendar.YEAR) == year &&
+                                    wakeCal.get(java.util.Calendar.DAY_OF_YEAR) == day
+                            }
+                            night?.let { max(0L, (it.wake - it.start) / 60000L - latency) } ?: 0L
+                        } / windowDays
                         CardBlock {
                             Text("Schlafstatistik", fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -222,6 +243,8 @@ private fun SleepbotApp(context: Context) {
                             Text("Schlafdauer je Nacht · Ziel ${durationText(goal.toLong())}", color = Color.Gray, fontSize = 12.sp)
                             SleepChart(nights, goal, latency, windowDays)
                             Text("Saldo im Zeitraum: ${signedDuration(balance)}", fontWeight = FontWeight.SemiBold)
+                            Spacer(Modifier.height(5.dp))
+                            Text("Ø Schlaf pro Tag im Zeitraum: ${durationText(averageMinutes)}", fontWeight = FontWeight.SemiBold)
                         }
                         Spacer(Modifier.height(12.dp))
                         Text("Einzelne Nächte", fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
@@ -238,7 +261,7 @@ private fun SleepbotApp(context: Context) {
                             Text("Schlafziel (Stunden)", fontWeight = FontWeight.Medium)
                             OutlinedTextField(goalText, { goalText = it }, modifier = Modifier.fillMaxWidth(),
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true)
-                            Text("Einschlafpuffer (Minuten)", fontWeight = FontWeight.Medium)
+                            Text("Zeit bis zum Einschlafen (Minuten)", fontWeight = FontWeight.Medium)
                             OutlinedTextField(latencyText, { latencyText = it }, modifier = Modifier.fillMaxWidth(),
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true)
                             Text("Standard-Zeitraum für Schlafsaldo (1–30 Tage)", fontWeight = FontWeight.Medium)
@@ -316,33 +339,69 @@ private fun NightRow(night: Night, latency: Int, goal: Int, onClick: () -> Unit)
 
 @Composable
 private fun SleepChart(nights: List<Night>, goal: Int, latency: Int, days: Int) {
-    val now = System.currentTimeMillis()
+    val today = java.util.Calendar.getInstance()
     val data = (days - 1 downTo 0).map { offset ->
-        val cal = java.util.Calendar.getInstance().apply { timeInMillis = now; add(java.util.Calendar.DAY_OF_YEAR, -offset) }
-        val y = cal.get(java.util.Calendar.YEAR); val day = cal.get(java.util.Calendar.DAY_OF_YEAR)
-        val n = nights.firstOrNull {
-            val c = java.util.Calendar.getInstance().apply { timeInMillis = it.wake }
-            c.get(java.util.Calendar.YEAR) == y && c.get(java.util.Calendar.DAY_OF_YEAR) == day
+        val dayCal = (today.clone() as java.util.Calendar).apply { add(java.util.Calendar.DAY_OF_YEAR, -offset) }
+        val year = dayCal.get(java.util.Calendar.YEAR)
+        val day = dayCal.get(java.util.Calendar.DAY_OF_YEAR)
+        val night = nights.firstOrNull {
+            val wakeCal = java.util.Calendar.getInstance().apply { timeInMillis = it.wake }
+            wakeCal.get(java.util.Calendar.YEAR) == year && wakeCal.get(java.util.Calendar.DAY_OF_YEAR) == day
         }
-        n?.let { max(0L, (it.wake - it.start) / 60000L - latency).toFloat() } ?: 0f
+        val minutes = night?.let { max(0L, (it.wake - it.start) / 60000L - latency) } ?: 0L
+        val label = SimpleDateFormat("dd/MM", Locale.GERMANY).format(dayCal.time)
+        label to minutes.toFloat()
     }
-    val maxValue = max(goal.toFloat() * 1.25f, (data.maxOrNull() ?: goal.toFloat()) * 1.1f).coerceAtLeast(60f)
-    Canvas(Modifier.fillMaxWidth().height(190.dp).padding(top = 8.dp, bottom = 8.dp)) {
-        val left = 8f; val right = size.width - 8f; val bottom = size.height - 18f; val top = 8f
-        val chartH = bottom - top
-        val goalY = bottom - (goal.toFloat() / maxValue) * chartH
-        drawLine(Color(0xFFB65B50), Offset(left, goalY), Offset(right, goalY), strokeWidth = 2f)
-        val slot = (right - left) / data.size
-        data.forEachIndexed { i, v ->
-            if (v > 0f) {
-                val h = (v / maxValue) * chartH
-                val x = left + i * slot + slot * 0.18f
-                drawRoundRect(Color(0xFF648A9B), Offset(x, bottom - h), androidx.compose.ui.geometry.Size(slot * 0.64f, h), cornerRadius = androidx.compose.ui.geometry.CornerRadius(5f, 5f))
+
+    Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+        Row(Modifier.fillMaxWidth().height(250.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(
+                Modifier.width(30.dp).fillMaxHeight().padding(vertical = 2.dp),
+                verticalArrangement = Arrangement.SpaceBetween,
+                horizontalAlignment = Alignment.End
+            ) {
+                listOf("12", "9", "6", "3", "0").forEach { Text(it, fontSize = 10.sp, color = Color.Gray) }
+            }
+            Spacer(Modifier.width(6.dp))
+            Canvas(Modifier.weight(1f).fillMaxHeight()) {
+                val left = 2f
+                val right = size.width - 2f
+                val top = 4f
+                val bottom = size.height - 4f
+                val chartHeight = bottom - top
+                fun yFor(minutes: Float) = bottom - (minutes.coerceIn(0f, 720f) / 720f) * chartHeight
+
+                listOf(0f, 180f, 360f, 540f, 720f).forEach { value ->
+                    val y = yFor(value)
+                    drawLine(Color(0xFFE1E6E9), Offset(left, y), Offset(right, y), strokeWidth = 1f)
+                }
+                val goalY = yFor(goal.toFloat())
+                drawLine(Color(0xFFB65B50), Offset(left, goalY), Offset(right, goalY), strokeWidth = 2.5f)
+
+                val points = data.mapIndexed { index, item ->
+                    val x = if (data.size <= 1) (left + right) / 2f
+                    else left + (right - left) * index / (data.size - 1).toFloat()
+                    Offset(x, yFor(item.second))
+                }
+                if (points.size > 1) {
+                    val path = Path().apply {
+                        moveTo(points.first().x, points.first().y)
+                        points.drop(1).forEach { lineTo(it.x, it.y) }
+                    }
+                    drawPath(path, Color(0xFF648A9B), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3f))
+                }
+                points.forEach { drawCircle(Color(0xFF315B72), radius = 4.5f, center = it) }
             }
         }
-        drawLine(Color.LightGray, Offset(left, bottom), Offset(right, bottom), strokeWidth = 1f)
+        Row(Modifier.fillMaxWidth().padding(start = 36.dp, top = 5.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+            data.forEach { item ->
+                Text(item.first, fontSize = if (days >= 30) 7.sp else if (days >= 14) 8.sp else 9.sp, color = Color.Gray, maxLines = 1)
+            }
+        }
+        Spacer(Modifier.height(5.dp))
+        Text("Schlafdauer in Stunden · rote Linie = Schlafziel · Tage ohne Eintrag = 0",
+            color = Color.Gray, fontSize = 10.sp)
     }
-    Text("Rote Linie = Schlafziel · Leere Balken = kein Eintrag", color = Color.Gray, fontSize = 11.sp)
 }
 
 @Composable
