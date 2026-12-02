@@ -193,18 +193,24 @@ private fun WheelTimePicker(
             range = 60,
             modifier = Modifier.width(78.dp)
         ) { selectedIndex ->
-            val delta = selectedIndex - minuteWheelIndex
-            if (delta != 0) {
-                val totalMinutes = hour * 60 + minute + delta
+            val direction = (selectedIndex - minuteWheelIndex).compareTo(0)
+            val newMinute = Math.floorMod(selectedIndex, 60)
+            val minuteDelta = when {
+                direction > 0 -> Math.floorMod(newMinute - minute, 60)
+                direction < 0 -> -Math.floorMod(minute - newMinute, 60)
+                else -> 0
+            }
+            if (minuteDelta != 0) {
+                val totalMinutes = hour * 60 + minute + minuteDelta
                 val dayDelta = Math.floorDiv(totalMinutes, 1440)
                 val normalized = Math.floorMod(totalMinutes, 1440)
                 val newHour = normalized / 60
-                val newMinute = normalized % 60
+                val normalizedMinute = normalized % 60
                 onMinuteWheelIndex(selectedIndex)
                 onTimeChanged(
                     editorAddDays(date, dayDelta),
                     newHour,
-                    newMinute,
+                    normalizedMinute,
                     5000 + newHour,
                     selectedIndex
                 )
