@@ -321,7 +321,7 @@ fun NightEditor(
         text = {
             Column(
                 modifier = Modifier.fillMaxWidth()
-                    .heightIn(max = 540.dp)
+                    .heightIn(max = 640.dp)
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
