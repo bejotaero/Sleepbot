@@ -170,12 +170,12 @@ private fun WheelTimePicker(
                 val normalized = Math.floorMod(totalMinutes, 1440)
                 val newHour = normalized / 60
                 val newMinute = normalized % 60
-                onHourWheelIndex(5000 + newHour)
+                onHourWheelIndex(5040 + newHour)
                 onTimeChanged(
                     editorAddDays(date, dayDelta),
                     newHour,
                     newMinute,
-                    5000 + newHour,
+                    5040 + newHour,
                     minuteWheelIndex
                 )
             }
@@ -211,7 +211,7 @@ private fun WheelTimePicker(
                     editorAddDays(date, dayDelta),
                     newHour,
                     normalizedMinute,
-                    5000 + newHour,
+                    5040 + newHour,
                     selectedIndex
                 )
             }
@@ -300,16 +300,16 @@ fun NightEditor(
     }
 
     var startHourWheel by remember(night.id) {
-        mutableIntStateOf(5000 + initialStart.get(Calendar.HOUR_OF_DAY))
+        mutableIntStateOf(5040 + initialStart.get(Calendar.HOUR_OF_DAY))
     }
     var startMinuteWheel by remember(night.id) {
-        mutableIntStateOf(5000 + initialStart.get(Calendar.MINUTE))
+        mutableIntStateOf(5040 + initialStart.get(Calendar.MINUTE))
     }
     var wakeHourWheel by remember(night.id) {
-        mutableIntStateOf(5000 + initialWake.get(Calendar.HOUR_OF_DAY))
+        mutableIntStateOf(5040 + initialWake.get(Calendar.HOUR_OF_DAY))
     }
     var wakeMinuteWheel by remember(night.id) {
-        mutableIntStateOf(5000 + initialWake.get(Calendar.MINUTE))
+        mutableIntStateOf(5040 + initialWake.get(Calendar.MINUTE))
     }
 
     val start = editorTimestamp(startDate, startHour, startMinute)
